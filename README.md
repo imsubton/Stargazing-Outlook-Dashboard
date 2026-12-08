@@ -90,6 +90,10 @@ If you want to customize the code or target catalog yourself:
 * Weather & solar twilight data powered by **[Open-Meteo](https://open-meteo.com/)** (free, open-access weather API—no API key required).
 * Built with `TFT_eSPI`, `XPT2046_Touchscreen`, `ArduinoJson`, and `WiFiManager`.
 
+## Development Note
+
+This project was 100% vibe-coded with **Antigravity** (and battle-tested on real CYD hardware). Pull requests, bug reports, and remixes are always welcome!
+
 ## License
 
 Dedicated to the public domain under the [CC0 1.0 Universal (CC0-1.0)](LICENSE) license.
