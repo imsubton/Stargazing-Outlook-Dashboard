@@ -12,7 +12,7 @@ No Raspberry Pi, Docker container, or home server required—the ESP32 connects 
 | :---: | :---: |
 | ![Nightly Outlook Screen](screenshots/MainOutlook.jpg) | ![Targets Screen](screenshots/Targets.jpg) |
 | **Upcoming Celestial Events** | **Settings** |
-| ![Events Screen](screenshots/Events.jpg) | ![Settings Screen](screenshots/settings.jpg) |
+| ![Events Screen](screenshots/Events.jpg) | ![Settings Screen](screenshots/Settings.jpg) |
 
 ---
 
