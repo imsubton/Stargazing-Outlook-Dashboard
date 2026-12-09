@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 
 Import("env")
@@ -115,6 +116,12 @@ def merge_firmware(source, target, env):
 
     size_kb = os.path.getsize(output_bin) / 1024.0
     print(f"[merge_firmware] Created {output_bin} ({size_kb:.1f} KB)")
+
+    docs_dir = os.path.join(project_dir, "docs")
+    if os.path.isdir(docs_dir):
+        docs_bin = os.path.join(docs_dir, "stargazer-cyd.bin")
+        shutil.copy2(output_bin, docs_bin)
+        print(f"[merge_firmware] Synced {docs_bin} ({size_kb:.1f} KB)")
 
 
 env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", merge_firmware)

@@ -50,6 +50,10 @@ struct NightForecast {
 struct WeatherData {
   bool valid = false;
   time_t fetchedAt = 0;
+  int8_t fetchedLocalMday = -1;       // Local tm_mday (1..31) of last successful fetch
+  int32_t fetchedLocalDateKey = 0;    // Local YYYYMMDD of last successful fetch
+  time_t todaySunrise = 0;            // Local morning sunrise for the active day (nights[0])
+  bool refreshedAfterSunrise = false; // True once a fetch succeeded after todaySunrise
   float currentTemperatureC = NAN;
   float currentHumidityPercent = NAN;
   float currentFeelsLikeC = NAN;

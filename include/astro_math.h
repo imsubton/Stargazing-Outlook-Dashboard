@@ -62,6 +62,12 @@ void astroTwilightWindow(time_t sunset, time_t sunrise, double latitudeDegrees,
 void astroMoonRiseSet(time_t centerUtc, double latitudeDegrees, double longitudeDegrees,
                       time_t &moonrise, time_t &moonset);
 time_t astroParseIsoUtc(const char *text);
+void astroFormatPosixTz(float utcOffsetHours, char *out, size_t outSize);
+void astroApplyUtcOffset(float utcOffsetHours);
+bool astroLocalTm(time_t timestamp, struct tm &out);
+int32_t astroLocalDateKey(time_t timestamp);
+int8_t astroLocalMday(time_t timestamp);
+uint8_t astroActiveNightIndex(const WeatherData &weather, time_t now);
 time_t astroTonightSunset(const WeatherData &weather, time_t now);
 time_t astroTonightSunrise(const WeatherData &weather, time_t now);
 uint8_t astroDaysUntil(time_t eventTime, time_t now);

@@ -11,8 +11,8 @@
 
 namespace {
 constexpr uint32_t kHttpTimeoutMs = 15000;
-constexpr size_t kMaxRawHours = 196;
-constexpr uint8_t kMaxRawDays = 8;
+constexpr size_t kMaxRawHours = 220;
+constexpr uint8_t kMaxRawDays = 9;
 
 // Keep large scratch buffers off the loopTask stack
 WeatherData nextWeatherScratch;
@@ -26,6 +26,10 @@ JsonDocument weatherResponseDoc;
 void resetWeatherScratch(WeatherData &w) {
   w.valid = false;
   w.fetchedAt = 0;
+  w.fetchedLocalMday = -1;
+  w.fetchedLocalDateKey = 0;
+  w.todaySunrise = 0;
+  w.refreshedAfterSunrise = false;
   w.currentTemperatureC = NAN;
   w.currentHumidityPercent = NAN;
   w.currentFeelsLikeC = NAN;
@@ -58,9 +62,18 @@ void setOptionalFloat(JsonVariantConst value, float &destination) {
   }
 }
 
-time_t parseDateTime(JsonVariantConst value) {
-  if (!value.is<const char *>()) return 0;
-  return astroParseIsoUtc(value.as<const char *>());
+time_t parseDateTime(JsonVariantConst value, int32_t apiUtcOffsetSeconds) {
+  if (value.is<int64_t>()) {
+    return static_cast<time_t>(value.as<int64_t>());
+  }
+  if (value.is<long>()) {
+    return static_cast<time_t>(value.as<long>());
+  }
+  if (value.is<const char *>()) {
+    const time_t parsed = astroParseIsoUtc(value.as<const char *>());
+    return parsed > 0 ? (parsed - static_cast<time_t>(apiUtcOffsetSeconds)) : 0;
+  }
+  return 0;
 }
 
 bool beginHttpRequest(WiFiClient &client, HTTPClient &http, const char *url) {
@@ -84,20 +97,6 @@ bool beginSecureRequest(WiFiClientSecure &client, HTTPClient &http, const char *
   }
   http.useHTTP10(true);
   return true;
-}
-
-int findNearestHour(const time_t *hourlyTimes, size_t count, time_t target) {
-  int nearest = -1;
-  time_t bestDelta = 3601;
-  for (size_t i = 0; i < count; ++i) {
-    if (hourlyTimes[i] == 0) continue;
-    const time_t delta = llabs(hourlyTimes[i] - target);
-    if (delta < bestDelta) {
-      bestDelta = delta;
-      nearest = static_cast<int>(i);
-    }
-  }
-  return nearest;
 }
 
 time_t findNextSunrise(const time_t *sunrises, uint8_t dayCount, time_t sunset) {
@@ -124,7 +123,7 @@ bool weatherClientFetch(const AppSettings &settings, WeatherData &weather) {
            "http://api.open-meteo.com/v1/forecast?latitude=%.5f&longitude=%.5f"
            "&current=temperature_2m,relative_humidity_2m,apparent_temperature"
            "&hourly=temperature_2m,dew_point_2m,cloud_cover,wind_speed_10m"
-           "&daily=sunrise,sunset&forecast_days=7&past_days=1&timezone=UTC",
+           "&daily=sunrise,sunset&forecast_days=8&past_days=1&timezone=auto&timeformat=unixtime",
            settings.latitude, settings.longitude);
 
   Serial.printf("Open-Meteo URL: %s\n", weatherUrlScratch);
@@ -141,6 +140,7 @@ bool weatherClientFetch(const AppSettings &settings, WeatherData &weather) {
   }
 
   weatherFilterDoc.clear();
+  weatherFilterDoc["utc_offset_seconds"] = true;
   weatherFilterDoc["current"]["temperature_2m"] = true;
   weatherFilterDoc["current"]["relative_humidity_2m"] = true;
   weatherFilterDoc["current"]["apparent_temperature"] = true;
@@ -165,6 +165,10 @@ bool weatherClientFetch(const AppSettings &settings, WeatherData &weather) {
 
   resetWeatherScratch(nextWeatherScratch);
   WeatherData &next = nextWeatherScratch;
+  const int32_t apiUtcOffsetSeconds =
+      weatherResponseDoc["utc_offset_seconds"].is<int32_t>()
+          ? weatherResponseDoc["utc_offset_seconds"].as<int32_t>()
+          : static_cast<int32_t>(lroundf(settings.utcOffsetHours * 3600.0f));
   JsonObjectConst current = weatherResponseDoc["current"].as<JsonObjectConst>();
   setOptionalFloat(current["temperature_2m"], next.currentTemperatureC);
   setOptionalFloat(current["relative_humidity_2m"], next.currentHumidityPercent);
@@ -178,7 +182,7 @@ bool weatherClientFetch(const AppSettings &settings, WeatherData &weather) {
 
   const size_t hourlyCount = min(kMaxRawHours, times.size());
   for (size_t i = 0; i < hourlyCount; ++i) {
-    hourlyTimesScratch[i] = parseDateTime(times[i]);
+    hourlyTimesScratch[i] = parseDateTime(times[i], apiUtcOffsetSeconds);
   }
 
   JsonArrayConst sunrisesArr = weatherResponseDoc["daily"]["sunrise"].as<JsonArrayConst>();
@@ -186,21 +190,38 @@ bool weatherClientFetch(const AppSettings &settings, WeatherData &weather) {
   const uint8_t rawDayCount =
       min(kMaxRawDays, static_cast<uint8_t>(min(sunrisesArr.size(), sunsetsArr.size())));
   for (uint8_t d = 0; d < rawDayCount; ++d) {
-    rawSunrisesScratch[d] = parseDateTime(sunrisesArr[d]);
-    rawSunsetsScratch[d] = parseDateTime(sunsetsArr[d]);
+    rawSunrisesScratch[d] = parseDateTime(sunrisesArr[d], apiUtcOffsetSeconds);
+    rawSunsetsScratch[d] = parseDateTime(sunsetsArr[d], apiUtcOffsetSeconds);
   }
 
   const time_t now = time(nullptr);
+  const int32_t todayKey = (now >= 1700000000) ? astroLocalDateKey(now) : 0;
   uint8_t startDay = (rawDayCount > 1) ? 1 : 0;
-  if (now >= 1700000000) {
+  if (now >= 1700000000 && todayKey > 0) {
+    bool found = false;
     for (uint8_t d = 0; d < rawDayCount; ++d) {
       if (rawSunsetsScratch[d] == 0) continue;
+      const int32_t sunsetDayKey = astroLocalDateKey(rawSunsetsScratch[d]);
       const time_t endOfNight = findNextSunrise(rawSunrisesScratch, rawDayCount, rawSunsetsScratch[d]);
-      if (endOfNight > now) {
+      if (sunsetDayKey >= todayKey && endOfNight > now) {
         startDay = d;
+        found = true;
         break;
       }
     }
+    if (!found) {
+      for (uint8_t d = 0; d < rawDayCount; ++d) {
+        if (rawSunsetsScratch[d] == 0) continue;
+        const time_t endOfNight = findNextSunrise(rawSunrisesScratch, rawDayCount, rawSunsetsScratch[d]);
+        if (endOfNight > now) {
+          startDay = d;
+          break;
+        }
+      }
+    }
+  }
+  if (startDay < rawDayCount && rawSunrisesScratch[startDay] > 0) {
+    next.todaySunrise = rawSunrisesScratch[startDay];
   }
 
   for (uint8_t offset = 0; offset < kForecastDays && (startDay + offset) < rawDayCount; ++offset) {
@@ -225,15 +246,12 @@ bool weatherClientFetch(const AppSettings &settings, WeatherData &weather) {
     float lowTemp = NAN;
     float minDewSpread = NAN;
 
-    const time_t firstHour = (sunset / 3600) * 3600;
-    time_t lastHour = ((sunrise + 3599) / 3600) * 3600;
-    if (lastHour < firstHour) lastHour = firstHour;
-    const time_t maxLastHour = firstHour + static_cast<time_t>(kMaxNightHours - 1) * 3600;
-    if (lastHour > maxLastHour) lastHour = maxLastHour;
+    const time_t windowStart = sunset - 3599;
+    const time_t windowEnd = sunrise + 3599;
 
-    for (time_t h = firstHour; h <= lastHour && night.binCount < kMaxNightHours; h += 3600) {
-      const int idx = findNearestHour(hourlyTimesScratch, hourlyCount, h);
-      if (idx < 0) continue;
+    for (size_t idx = 0; idx < hourlyCount && night.binCount < kMaxNightHours; ++idx) {
+      const time_t h = hourlyTimesScratch[idx];
+      if (h == 0 || h < windowStart || h > windowEnd) continue;
 
       const uint8_t slot = night.binCount;
       night.binTime[slot] = h;
@@ -294,17 +312,31 @@ bool weatherClientFetch(const AppSettings &settings, WeatherData &weather) {
 
   weatherResponseDoc.clear();
   next.valid = next.nightCount > 0;
-  next.fetchedAt = time(nullptr);
+  const time_t fetchNow = time(nullptr);
+  next.fetchedAt = fetchNow;
+  if (fetchNow >= 1700000000) {
+    next.fetchedLocalMday = astroLocalMday(fetchNow);
+    next.fetchedLocalDateKey = astroLocalDateKey(fetchNow);
+    next.refreshedAfterSunrise = (next.todaySunrise > 0 && fetchNow >= next.todaySunrise);
+  } else {
+    next.fetchedLocalMday = -1;
+    next.fetchedLocalDateKey = 0;
+    next.refreshedAfterSunrise = false;
+  }
   if (!next.valid) {
     Serial.println("Weather response did not contain usable 7-day nightly data.");
     return false;
   }
 
   weather = next;
-  Serial.printf("Open-Meteo parsed current temperature: %.1f C (%.1f F), %u nights loaded.\n",
+  char tonightDate[16] = "--";
+  astroFormatLocalTime(weather.nights[0].sunset, tonightDate, sizeof(tonightDate), "%a %b %d");
+  Serial.printf("Open-Meteo parsed current temperature: %.1f C (%.1f F), %u nights loaded (Tonight: %s, mday=%d).\n",
                 weather.currentTemperatureC,
                 weather.currentTemperatureC * 9.0f / 5.0f + 32.0f,
-                weather.nightCount);
+                weather.nightCount,
+                tonightDate,
+                static_cast<int>(weather.fetchedLocalMday));
   return true;
 }
 

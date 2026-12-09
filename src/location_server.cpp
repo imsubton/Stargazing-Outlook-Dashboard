@@ -355,7 +355,7 @@ function renderDashboard(){
   const s=stateData.settings,w=stateData.weather,useF=s.useFahrenheit;
   const effTheme=s.nightVision?3:s.themeId;
   document.documentElement.setAttribute('data-theme',String(effTheme));
-  document.getElementById('metaLine').textContent=`${stateData.ssid||'Offline'} • ${stateData.ip||''} • Local ${stateData.time||'--:--:--'} • Bortle ${s.bortleClass}`;
+  document.getElementById('metaLine').textContent=`${stateData.ssid||'Offline'} • ${stateData.ip||''} • Local ${stateData.date?stateData.date+' ':''}${stateData.time||'--:--:--'} • Bortle ${s.bortleClass}`;
   document.getElementById('setupHint').classList.toggle('hidden',!!stateData.configured);
   document.getElementById('bortleTag').textContent=`Bortle ${s.bortleClass}`;
 
@@ -572,8 +572,11 @@ void handleApiStatus() {
   apiJsonDoc["ssid"] = WiFi.SSID();
   apiJsonDoc["ip"] = WiFi.localIP().toString();
   char timeStr[16];
+  char dateStr[16];
   astroFormatClock(now, use24, timeStr, sizeof(timeStr));
+  astroFormatLocalTime(now, dateStr, sizeof(dateStr), "%a %b %d");
   apiJsonDoc["time"] = timeStr;
+  apiJsonDoc["date"] = dateStr;
 
   JsonObject cfg = apiJsonDoc["settings"].to<JsonObject>();
   cfg["lat"] = st.settings.latitude;
@@ -614,7 +617,8 @@ void handleApiStatus() {
   }
 
   JsonArray nightsArr = wObj["nights"].to<JsonArray>();
-  for (uint8_t d = 0; d < st.weather.nightCount && d < kForecastDays; ++d) {
+  const uint8_t baseIdx = astroActiveNightIndex(st.weather, now);
+  for (uint8_t d = baseIdx; d < st.weather.nightCount && d < kForecastDays; ++d) {
     const NightForecast &n = st.weather.nights[d];
     if (!n.valid) continue;
     JsonObject nObj = nightsArr.add<JsonObject>();
@@ -692,7 +696,8 @@ void handleApiStatus() {
     if (st.locationConfigured && maxAlt < kMinTargetAltitudeDeg) continue;
     const float altNow =
         astroAltitudeDegrees(now, st.settings.latitude, st.settings.longitude, ra, dec);
-    const time_t transit = astroNextTransit(now, st.settings.longitude, ra);
+    const time_t transitStart = (sunset > 0 && now < sunset) ? sunset : now;
+    const time_t transit = astroNextTransit(transitStart, st.settings.longitude, ra);
     const bool transits =
         sunset > 0 && sunrise > sunset && transit >= sunset && transit <= sunrise;
     const bool fav = (st.favoriteMask & (1ULL << i)) != 0;

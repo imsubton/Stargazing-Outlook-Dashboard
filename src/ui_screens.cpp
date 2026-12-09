@@ -337,14 +337,17 @@ void renderTonight(const AppState &state) {
     return;
   }
 
-  const uint8_t dayIdx = min(state.selectedDayIndex,
-                             static_cast<uint8_t>(state.weather.nightCount - 1));
+  const uint8_t baseIdx = astroActiveNightIndex(state.weather, time(nullptr));
+  const uint8_t availableDays =
+      (state.weather.nightCount > baseIdx) ? (state.weather.nightCount - baseIdx) : 1;
+  const uint8_t relIdx = min(state.selectedDayIndex, static_cast<uint8_t>(availableDays - 1));
+  const uint8_t dayIdx = baseIdx + relIdx;
   const NightForecast &night = state.weather.nights[dayIdx];
-  const bool isTonight = (dayIdx == 0);
+  const bool isTonight = (relIdx == 0);
 
   // Sub-header: 7-day scroller (< Date > + Sky Rating pill)
   drawPill(state, 8, 28, 28, 18, 5, ColorRole::CardBg, ColorRole::CardBorder,
-           "<", dayIdx > 0 ? ColorRole::Gold : ColorRole::Muted);
+           "<", relIdx > 0 ? ColorRole::Gold : ColorRole::Muted);
 
   char dateLabel[32];
   char shortDate[16];
@@ -360,7 +363,7 @@ void renderTonight(const AppState &state) {
 
   drawSeeingBadge(state, night.avgCloudPercent, night.minDewSpreadC);
 
-  const bool hasNextDay = (dayIdx + 1 < state.weather.nightCount);
+  const bool hasNextDay = (relIdx + 1 < availableDays);
   drawPill(state, 284, 28, 28, 18, 5, ColorRole::CardBg, ColorRole::CardBorder,
            ">", hasNextDay ? ColorRole::Gold : ColorRole::Muted);
 
@@ -613,9 +616,10 @@ void renderTargets(const AppState &state) {
                                               state.settings.longitude, raHours, decDegrees);
   const float maxAltTonight = astroMaxAltitudeTonight(
       state.weather, now, state.settings.latitude, state.settings.longitude, raHours, decDegrees);
-  const time_t transit = astroNextTransit(now, state.settings.longitude, raHours);
   const time_t sunset = astroTonightSunset(state.weather, now);
   const time_t sunrise = astroTonightSunrise(state.weather, now);
+  const time_t transitStart = (sunset > 0 && now < sunset) ? sunset : now;
+  const time_t transit = astroNextTransit(transitStart, state.settings.longitude, raHours);
   const bool transitsTonight =
       sunset > 0 && sunrise > sunset && transit >= sunset && transit <= sunrise;
   const float moonIllum = astroMoonIllumination(now);
@@ -937,11 +941,14 @@ UiAction uiHandleTouch(AppState &state, uint16_t x, uint16_t y) {
   switch (state.screen) {
     case AppScreen::Tonight:
       if (state.weather.valid && state.weather.nightCount > 0) {
+        const uint8_t baseIdx = astroActiveNightIndex(state.weather, time(nullptr));
+        const uint8_t availableDays =
+            (state.weather.nightCount > baseIdx) ? (state.weather.nightCount - baseIdx) : 1;
         if (y >= 26 && y <= 52) {
           if (x <= 40 && state.selectedDayIndex > 0) {
             --state.selectedDayIndex;
             state.selectedWeatherBar = 0;
-          } else if (x >= 280 && state.selectedDayIndex + 1 < state.weather.nightCount) {
+          } else if (x >= 280 && state.selectedDayIndex + 1 < availableDays) {
             ++state.selectedDayIndex;
             state.selectedWeatherBar = 0;
           } else if (x > 40 && x < 200 && state.selectedDayIndex > 0) {
@@ -950,9 +957,9 @@ UiAction uiHandleTouch(AppState &state, uint16_t x, uint16_t y) {
           }
           break;
         }
+        const uint8_t relIdx = min(state.selectedDayIndex, static_cast<uint8_t>(availableDays - 1));
+        const uint8_t dayIdx = baseIdx + relIdx;
         if (y >= 116 && y < 136) {
-          const uint8_t dayIdx = min(state.selectedDayIndex,
-                                     static_cast<uint8_t>(state.weather.nightCount - 1));
           const int8_t primeIdx = state.weather.nights[dayIdx].primeTargetIndex;
           if (primeIdx >= 0 && primeIdx < kTargetCount) {
             state.targetIndex = static_cast<uint8_t>(primeIdx);
@@ -961,8 +968,6 @@ UiAction uiHandleTouch(AppState &state, uint16_t x, uint16_t y) {
           break;
         }
         if (y >= 136 && y < kNavTop && x >= 14 && x <= 306) {
-          const uint8_t dayIdx = min(state.selectedDayIndex,
-                                     static_cast<uint8_t>(state.weather.nightCount - 1));
           const uint8_t bins = state.weather.nights[dayIdx].binCount;
           if (bins > 0) {
             const uint16_t relX = (x > 16) ? (x - 16) : 0;

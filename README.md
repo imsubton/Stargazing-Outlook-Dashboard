@@ -1,99 +1,79 @@
-# Stargazing Outlook Dashboard (CYD Edition)
+# Stargazing Outlook Dashboard
 
-A standalone, pocket-sized astronomy weather and celestial planning station built for the **ESP32-2432S028R ("Cheap Yellow Display" / CYD)**. 
+Standalone PlatformIO firmware for the ESP32 Cheap Yellow Display
+(ESP32-2432S028R, 320x240 ST7789 TFT, XPT2046 touch). Weather comes directly
+from Open-Meteo; astronomy calculations run on the device.
 
-No Raspberry Pi, Docker container, or home server required—the ESP32 connects directly to Wi-Fi, fetches live 7-day astronomical weather forecasts from Open-Meteo, computes local solar/lunar geometry and deep-sky target altitudes on-device, and serves a companion web dashboard at `http://stargazer.local`.
+## Build and flash
 
----
+Open this directory in VS Code with the PlatformIO extension, then run **Build**
+and **Upload** for `esp32-2432s028r`. The project targets the pioarduino ESP32
+Arduino platform because it provides the current ESP32 Arduino core.
 
-## Screenshots
+### Browser flashing via ESP Web Tools
 
-| **7-Day Nightly Outlook & Dark-Hour Chart** | **Hemisphere-Aware Targets & Filter Tags** |
-| :---: | :---: |
-| ![Nightly Outlook Screen](screenshots/MainOutlook.jpg) | ![Targets Screen](screenshots/Targets.jpg) |
-| **Upcoming Celestial Events** | **Settings** |
-| ![Events Screen](screenshots/Events.jpg) | ![Settings Screen](screenshots/Settings.jpg) |
+Every PlatformIO build automatically runs `scripts/merge_firmware.py` to combine
+`bootloader.bin` (`0x1000`), `partitions.bin` (`0x8000`), `boot_app0.bin`
+(`0xe000`), and `firmware.bin` (`0x10000`) into a single `0x0` image at
+`web-flasher/stargazer-cyd.bin`.
 
----
+To distribute the browser installer, host the `web-flasher/` directory over
+HTTPS (for example via GitHub Pages) or test locally on `http://localhost` in
+Chrome/Edge. End users can flash directly from `web-flasher/index.html` without
+installing PlatformIO.
 
-## Key Features
+## First boot and settings
 
-* **100% Standalone Architecture:** Runs entirely on an ESP32 (`ESP32-2432S028R`, 320×240 landscape ST7789 touchscreen) with non-volatile settings stored in NVS flash.
-* **Dynamic Dark-Hour Cloud & Altitude Graph:** Automatically adjusts the hourly chart window between your exact local sunset and sunrise (expanding in winter, contracting in summer) with overlaid **Sun** and **Moon** altitude curves so you can spot dark, cloud-free imaging windows at a glance.
-* **7-Day Nightly Forecast Scroller:** Step forward and backward (`<` / `>`) through the next 7 nights to inspect evening cloud cover, overnight lows, wind speed, moon phase/illumination, and rise/set times.
-* **True Astronomical Darkness & Dew Spread Alerts:** Displays your local **Astronomical Twilight (`-18°` Sun)** window and calculates **Dew Point Spread** (`Temp - Dew Point`), flagging a **DEW RISK** warning when spread drops below `3.0°F` (`1.7°C`).
-* **Location-Aware Target Catalog & Bortle Filtering:** Includes ~40 premier Northern and Southern Hemisphere targets tagged by observing gear (`Broadband`, `Narrowband`, `Bright / Bino`), filtered by your local horizon, Bortle class (`1–9`), and current Moon illumination, plus a **Prime Target Tonight** callout.
-* **4 Color Themes & Instant Night Vision:** Choose between **Deep Space**, **Astro Amber**, **Emerald Scope**, and **Night Vision Red**, with optional **Auto-Night Mode** after sunset and an instant hardware override via the physical **`BOOT` (`GPIO 0`)** button.
-* **Companion Web Dashboard & OTA Updates (`http://stargazer.local`):** View the full dashboard from any phone or computer on your network, customize coordinates/units/brightness, back up or restore your configuration as JSON, and install future `.bin` firmware updates over Wi-Fi via `/update`.
+1. **Wi-Fi setup:** On first boot (or when tapping **Change Wi-Fi** in Settings / holding BOOT for 3 seconds), the display creates a `Stargazing-Setup` Wi-Fi access point (`192.168.4.1`) using WiFiManager to configure your Wi-Fi SSID and password only.
+2. **Live web dashboard, location, sky, backup & OTA:** Once connected to Wi-Fi, the ESP32 starts mDNS (`stargazer.local`) and a port-80 web server. Open `http://stargazer.local` (or the device's LAN IP shown on Settings) in any browser to view the auto-refreshing live Stargazing Dashboard (`/api/status`) — including True Dark (`-18°`) twilight times, Dew Risk warnings, Prime Target Tonight, Sun/Moon altitude overlays, and Bortle/Moon-aware target recommendations — or open the Settings tab to update Latitude, Longitude, UTC offset, Bortle class (1–9), units (°F/mph or °C/km/h), 12h/24h format, color theme, PWM backlight brightness (15–100%), Auto-Night Vision (sunset–sunrise), JSON config backup/restore (`/api/config/export` & `/api/config/import`), and browser OTA firmware updates (`/update`). Units, time format, Bortle class, brightness, Auto-Night Vision, and themes can also be toggled directly on the CYD Settings tab.
 
----
+An optional events file should contain an array of future entries:
 
-## Hardware Requirements
+```json
+{
+  "events": [
+    { "name": "Comet example", "date": "2027-01-15T00:00:00Z" }
+  ]
+}
+```
 
-* **Board:** ESP32-2432S028R ("Cheap Yellow Display" / CYD — 2.8" 320×240 TFT with ST7789 driver and XPT2046 resistive touch)
-* **Power & Flashing:** Standard Micro-USB or USB-C data cable (depending on board revision)
+Only the nearest future event is displayed. The URL must be HTTPS and use this schema.
 
----
+## Screens and controls
 
-## Quick Start: One-Click Browser Install (No Coding Required)
+- Tap the bottom navigation to switch between Outlook, Targets, Events, and
+  Settings.
+- On Outlook, tap `<` and `>` to step through the 7-day nightly forecast
+  (Tonight through Day +6), tap the date pill to jump back to Tonight, and tap
+  any cloud cover bar to inspect that hour's stats.
+- Tap the star on a target to toggle its favorite. Favorites rotate every
+  15 seconds while the Targets screen is open.
+- Tap the left/right arrows on Targets to browse the catalog.
+- Tap the sides of Events to page through the built-in shower and eclipse list.
+- Press the BOOT button (GPIO 0) briefly to toggle dim red-light night vision,
+  or hold it for 3 seconds to open the `Stargazing-Setup` Wi-Fi/location portal.
 
-You can flash the pre-compiled firmware directly from Google Chrome or Microsoft Edge using ESP Web Tools:
+## Display and touch
 
-1. Plug your CYD into your computer via USB.
-2. Open the **[Stargazing Outlook Dashboard Web Flasher](https://imsubton.github.io/Stargazing-Outlook-Dashboard/)** in Chrome or Edge.
-3. Click **Install**, select your board's USB Serial/COM port, and wait ~30 seconds for flashing to complete.
+TFT_eSPI is configured in `platformio.ini` for the common CYD display wiring:
+ST7789 (BGR color order) MOSI 13, SCLK 14, MISO 12, TFT CS 15, DC 2, and
+backlight 21. XPT2046 touch runs via `XPT2046_Touchscreen` on a separate SPI
+bus (CLK 25, MISO 39, MOSI 32, CS 33, IRQ 36). Touch mapping bounds are board
+dependent; adjust `kTouchRawXMin`/`kTouchRawXMax` and
+`kTouchRawYMin`/`kTouchRawYMax` in `src/ui_screens.cpp` if taps do not align
+with the UI. The screen is rendered in landscape using rotation 1.
 
-*(If your serial port does not appear, install the standard CH340 USB-to-Serial driver for your operating system and refresh the page.)*
+## Network and memory behavior
 
----
+Weather is requested from Open-Meteo over HTTP every 30 minutes (and immediately
+after Wi-Fi connects, when location is saved, or when **Refresh Now** is tapped)
+with only one network fetch performed at a time. A configured events URL is
+fetched separately while the Events screen is active; no API key or external
+backend is required.
 
-## First-Time Setup
-
-1. **Connect to Wi-Fi:**
-   * On first boot, the display starts a setup access point named **`Stargazing-Setup`**.
-   * Connect to **`Stargazing-Setup`** from your phone or computer. A captive portal will open automatically (or browse to `http://192.168.4.1`).
-   * Select your home Wi-Fi network, enter your password, and save.
-2. **Set Your Observing Location & Preferences:**
-   * Once connected to Wi-Fi, open **`http://stargazer.local`** (or the IP address shown on the CYD Settings screen) in your browser.
-   * Enter your **Latitude**, **Longitude**, **UTC Offset**, and **Bortle Class (`1–9`)**.
-   * Choose your preferred **Temperature/Wind Units (`°F` / `°C`)**, **Clock Format (`12-Hour` / `24-Hour`)**, **Color Theme**, **Backlight Brightness**, and **Auto-Night Mode** behavior, then click **Save Settings**.
-
----
-
-## Using the Touchscreen & Controls
-
-* **Bottom Navigation Tabs:** Tap to switch between **Outlook** (7-day weather & dark-hour graph), **Targets** (visible objects & peak transit times), **Events** (meteor showers & eclipses), and **Settings** (units, clock format, theme, brightness, IP info).
-* **7-Day Scroller (`<` / `>`):** Tap the arrows in the Outlook header to preview upcoming nights (`Tonight` through `Day +6`).
-* **Physical `BOOT` Button (`GPIO 0`):** Press the `BOOT` button on the back/side of the CYD at any time to immediately toggle **Night Vision Red** mode on or off without losing your night-adapted vision.
-
----
-
-## Over-The-Air (OTA) Updates & Config Backup
-
-* **Wi-Fi Firmware Updates:** Navigate to **`http://stargazer.local/update`** to upload a newer compiled `firmware.bin` file wirelessly without unplugging your display.
-* **Backup & Restore:** Use the **Export / Import Config** controls on `http://stargazer.local` to save your coordinates, Bortle class, theme, and favorite targets to a JSON file before upgrading.
-
----
-
-## Building From Source (PlatformIO)
-
-If you want to customize the code or target catalog yourself:
-
-1. Clone this repository and open the folder in **VS Code** with the **PlatformIO** extension installed.
-2. Build the project (`Ctrl + Alt + B`). A post-build script (`scripts/merge_firmware.py`) automatically combines the bootloader, partition table (`min_spiffs.csv`), and application binary into a single flashable image at `0x0`.
-3. Upload over USB (`Ctrl + Alt + U`).
-
----
-
-## Credits & Data Sources
-
-* Weather & solar twilight data powered by **[Open-Meteo](https://open-meteo.com/)** (free, open-access weather API—no API key required).
-* Built with `TFT_eSPI`, `XPT2046_Touchscreen`, `ArduinoJson`, and `WiFiManager`.
-
-## Development Note
-
-This project was 100% vibe-coded with **Antigravity** (and battle-tested on real CYD hardware). Pull requests, bug reports, and remixes are always welcome!
-
-## License
-
-Dedicated to the public domain under the [CC0 1.0 Universal (CC0-1.0)](LICENSE) license.
+The catalog contains 40 targets (35 premier Northern and Southern deep-sky
+objects plus five naked-eye planets) and automatically filters out objects whose
+peak altitude tonight stays below 15° at your saved latitude. Upcoming meteor
+showers and eclipses include regional visibility tags indicating whether each
+event is visible from your saved coordinates. Local sidereal time, altitude,
+transit, moon phase, and illumination are calculated locally.

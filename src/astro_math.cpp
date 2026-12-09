@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -162,10 +163,12 @@ void planetEquatorial(uint8_t targetIndex, double julianDate, float &raHours, fl
   decDegrees = static_cast<float>(toDegrees(atan2(ze, sqrt(xe * xe + ye * ye))));
 }
 
-time_t eventTimestamp(const StaticEvent &event, int year) {
-  char date[24];
-  snprintf(date, sizeof(date), "%04d-%02u-%02uT00:00:00", year, event.month, event.day);
-  return astroParseIsoUtc(date);
+time_t eventTimestamp(const StaticEvent &event, int year, float utcOffsetHours) {
+  // Anchor date-only events to local end-of-day (23:59:59 local) so localtime_r()
+  // displays the exact calendar date and keeps the event active through its evening.
+  const int64_t dayEpoch = daysFromCivil(year, event.month, event.day) * 86400LL + 86399LL;
+  const int64_t offsetSec = static_cast<int64_t>(lroundf(utcOffsetHours * 3600.0f));
+  return static_cast<time_t>(dayEpoch - offsetSec);
 }
 
 bool isEventVisible(const StaticEvent &event, const AppSettings &settings, bool locationConfigured) {
@@ -547,24 +550,115 @@ time_t astroParseIsoUtc(const char *text) {
                              hour * 3600 + minute * 60 + second);
 }
 
+void astroFormatPosixTz(float utcOffsetHours, char *out, size_t outSize) {
+  if (outSize == 0) return;
+  const long offsetSeconds = lroundf(utcOffsetHours * 3600.0f);
+  if (offsetSeconds == 0) {
+    snprintf(out, outSize, "UTC0");
+    return;
+  }
+  // POSIX TZ sign is inverted relative to UTC offset: UTC-5 (EST) -> "UTC+5"
+  const long posixSec = -offsetSeconds;
+  const char sign = (posixSec >= 0) ? '+' : '-';
+  const unsigned long mag = static_cast<unsigned long>(labs(posixSec));
+  const unsigned long hh = mag / 3600UL;
+  const unsigned long mm = (mag % 3600UL) / 60UL;
+  const unsigned long ss = mag % 60UL;
+  if (ss != 0) {
+    snprintf(out, outSize, "UTC%c%lu:%02lu:%02lu", sign, hh, mm, ss);
+  } else if (mm != 0) {
+    snprintf(out, outSize, "UTC%c%lu:%02lu", sign, hh, mm);
+  } else {
+    snprintf(out, outSize, "UTC%c%lu", sign, hh);
+  }
+}
+
+void astroApplyUtcOffset(float utcOffsetHours) {
+  char tz[32];
+  astroFormatPosixTz(utcOffsetHours, tz, sizeof(tz));
+  setenv("TZ", tz, 1);
+  tzset();
+}
+
+bool astroLocalTm(time_t timestamp, struct tm &out) {
+  if (timestamp <= 0) return false;
+  return localtime_r(&timestamp, &out) != nullptr;
+}
+
+int32_t astroLocalDateKey(time_t timestamp) {
+  struct tm local;
+  if (!astroLocalTm(timestamp, local)) return 0;
+  return static_cast<int32_t>((local.tm_year + 1900) * 10000 +
+                              (local.tm_mon + 1) * 100 +
+                              local.tm_mday);
+}
+
+int8_t astroLocalMday(time_t timestamp) {
+  struct tm local;
+  if (!astroLocalTm(timestamp, local)) return -1;
+  return static_cast<int8_t>(local.tm_mday);
+}
+
+uint8_t astroActiveNightIndex(const WeatherData &weather, time_t now) {
+  if (!weather.valid || weather.nightCount == 0) return 0;
+  if (now < 1700000000) return 0;
+
+  const int32_t todayKey = astroLocalDateKey(now);
+  if (todayKey > 0) {
+    for (uint8_t d = 0; d < weather.nightCount && d < kForecastDays; ++d) {
+      const NightForecast &n = weather.nights[d];
+      if (!n.valid) continue;
+      const int32_t sunsetKey = astroLocalDateKey(n.sunset);
+      if (sunsetKey >= todayKey && (n.sunrise == 0 || n.sunrise > now)) {
+        return d;
+      }
+    }
+  }
+
+  for (uint8_t d = 0; d < weather.nightCount && d < kForecastDays; ++d) {
+    const NightForecast &n = weather.nights[d];
+    if (n.valid && (n.sunrise == 0 || n.sunrise > now)) {
+      return d;
+    }
+  }
+  return 0;
+}
+
 time_t astroTonightSunset(const WeatherData &weather, time_t now) {
-  (void)now;
-  if (weather.nightCount > 0 && weather.nights[0].valid) {
-    return weather.nights[0].sunset;
+  if (weather.nightCount > 0) {
+    const uint8_t idx = astroActiveNightIndex(weather, now);
+    if (idx < weather.nightCount && weather.nights[idx].valid) {
+      return weather.nights[idx].sunset;
+    }
   }
   return 0;
 }
 
 time_t astroTonightSunrise(const WeatherData &weather, time_t now) {
-  (void)now;
-  if (weather.nightCount > 0 && weather.nights[0].valid) {
-    return weather.nights[0].sunrise;
+  if (weather.nightCount > 0) {
+    const uint8_t idx = astroActiveNightIndex(weather, now);
+    if (idx < weather.nightCount && weather.nights[idx].valid) {
+      return weather.nights[idx].sunrise;
+    }
   }
   return 0;
 }
 
 uint8_t astroDaysUntil(time_t eventTime, time_t now) {
   if (eventTime <= now) return 0;
+  struct tm evLocal;
+  struct tm nowLocal;
+  if (astroLocalTm(eventTime, evLocal) && astroLocalTm(now, nowLocal)) {
+    const int64_t evDay = daysFromCivil(evLocal.tm_year + 1900,
+                                        static_cast<unsigned>(evLocal.tm_mon + 1),
+                                        static_cast<unsigned>(evLocal.tm_mday));
+    const int64_t curDay = daysFromCivil(nowLocal.tm_year + 1900,
+                                         static_cast<unsigned>(nowLocal.tm_mon + 1),
+                                         static_cast<unsigned>(nowLocal.tm_mday));
+    const int64_t diff = evDay - curDay;
+    if (diff <= 0) return 0;
+    return diff > 255 ? 255 : static_cast<uint8_t>(diff);
+  }
   const time_t days = (eventTime - now + 86399) / 86400;
   return days > 255 ? 255 : static_cast<uint8_t>(days);
 }
@@ -573,15 +667,15 @@ uint8_t astroBuildUpcomingEvents(time_t now, const AppSettings &settings,
                                  bool locationConfigured, UpcomingEvent *rows,
                                  uint8_t capacity) {
   uint8_t count = 0;
-  struct tm utc;
-  gmtime_r(&now, &utc);
-  const int currentYear = utc.tm_year + 1900;
+  struct tm local;
+  if (!astroLocalTm(now, local)) return 0;
+  const int currentYear = local.tm_year + 1900;
   for (uint8_t i = 0; i < kStaticEventCount && count < capacity; ++i) {
     const StaticEvent &event = kEvents[i];
     const int eventYear = event.year != 0 ? event.year : currentYear;
-    time_t timestamp = eventTimestamp(event, eventYear);
+    time_t timestamp = eventTimestamp(event, eventYear, settings.utcOffsetHours);
     if (timestamp <= now && event.shower) {
-      timestamp = eventTimestamp(event, currentYear + 1);
+      timestamp = eventTimestamp(event, currentYear + 1, settings.utcOffsetHours);
     }
     if (timestamp <= now) continue;
     rows[count++] = {event.name,

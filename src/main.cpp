@@ -15,6 +15,7 @@ namespace {
 constexpr uint8_t kBacklightPin = 21;
 constexpr uint8_t kBootButtonPin = 0;
 constexpr uint32_t kWeatherRefreshMs = 30UL * 60UL * 1000UL;
+constexpr uint32_t kRolloverRetryMs = 60UL * 1000UL;
 constexpr uint32_t kEventRefreshMs = 30UL * 60UL * 1000UL;
 constexpr uint32_t kTargetRotationMs = 15000;
 constexpr uint32_t kClockIntervalMs = 1000;
@@ -30,6 +31,8 @@ bool longPressHandled = false;
 bool wasWifiConnected = false;
 bool needsFullRender = true;
 uint32_t lastClockUpdateMs = 0;
+uint32_t lastRolloverFetchAttemptMs = 0;
+time_t lastRolloverCheckedSec = 0;
 uint8_t savedNormalTheme = 0;
 bool firstTelemetryLogged = false;
 bool autoNightInitialized = false;
@@ -62,7 +65,12 @@ void updateAutoNightMode(bool forceEvaluate) {
   bool isDarkNow = false;
   if (app.weather.valid && app.weather.nightCount > 0 &&
       app.weather.nights[0].sunset > 0 && app.weather.nights[0].sunrise > 0) {
-    isDarkNow = (now >= app.weather.nights[0].sunset && now <= app.weather.nights[0].sunrise);
+    const bool beforeTodaySunrise =
+        (app.weather.todaySunrise > 0 && now < app.weather.todaySunrise &&
+         astroLocalDateKey(now) == astroLocalDateKey(app.weather.todaySunrise));
+    const bool inTonightWindow =
+        (now >= app.weather.nights[0].sunset && now <= app.weather.nights[0].sunrise);
+    isDarkNow = beforeTodaySunrise || inTonightWindow;
   } else if (app.locationConfigured) {
     isDarkNow = (astroSunAltitudeDegrees(now, app.settings.latitude, app.settings.longitude) < -0.833f);
   } else {
@@ -95,8 +103,67 @@ void updateAutoNightMode(bool forceEvaluate) {
 }
 
 void syncClock() {
-  const long offsetSeconds = static_cast<long>(app.settings.utcOffsetHours * 3600.0f);
-  configTime(offsetSeconds, 0, "pool.ntp.org", "time.nist.gov");
+  char tz[32];
+  astroFormatPosixTz(app.settings.utcOffsetHours, tz, sizeof(tz));
+  configTzTime(tz, "pool.ntp.org", "time.nist.gov");
+  Serial.printf("Clock timezone set to %s (UTC%+.2fh)\n", tz, app.settings.utcOffsetHours);
+}
+
+void clearNightSlot(NightForecast &n) {
+  n.valid = false;
+  n.sunset = 0;
+  n.sunrise = 0;
+  n.astroDusk = 0;
+  n.astroDawn = 0;
+  n.moonrise = 0;
+  n.moonset = 0;
+  n.midpointUtc = 0;
+  n.lowTempC = NAN;
+  n.avgTempC = NAN;
+  n.minDewSpreadC = NAN;
+  n.avgWindKmh = NAN;
+  n.avgCloudPercent = 0;
+  n.primeTargetIndex = -1;
+  n.primeTargetPeakTime = 0;
+  n.primeTargetAltDeg = 0;
+  n.binCount = 0;
+}
+
+bool advanceExpiredNights(time_t now) {
+  if (!app.weather.valid || app.weather.nightCount <= 1 || now < 1700000000) {
+    return false;
+  }
+  const uint8_t activeIdx = astroActiveNightIndex(app.weather, now);
+  if (activeIdx == 0 || activeIdx >= app.weather.nightCount) {
+    return false;
+  }
+
+  // Preserve the newly active day's morning sunrise before shifting nights down
+  const time_t newTodaySunrise = app.weather.nights[activeIdx - 1].sunrise;
+  const uint8_t remaining = app.weather.nightCount - activeIdx;
+  for (uint8_t i = 0; i < remaining; ++i) {
+    app.weather.nights[i] = app.weather.nights[i + activeIdx];
+  }
+  for (uint8_t i = remaining; i < kForecastDays; ++i) {
+    clearNightSlot(app.weather.nights[i]);
+  }
+  app.weather.nightCount = remaining;
+  if (newTodaySunrise > 0) {
+    app.weather.todaySunrise = newTodaySunrise;
+    app.weather.refreshedAfterSunrise = (now >= newTodaySunrise);
+  }
+  if (app.selectedDayIndex >= activeIdx) {
+    app.selectedDayIndex -= activeIdx;
+  } else {
+    app.selectedDayIndex = 0;
+  }
+  if (app.selectedDayIndex >= app.weather.nightCount) {
+    app.selectedDayIndex = 0;
+  }
+  app.selectedWeatherBar = 0;
+  Serial.printf("[Rollover] Advanced cached forecast by %u day(s) (%u nights remaining).\n",
+                activeIdx, app.weather.nightCount);
+  return true;
 }
 
 void updateWeather(bool force) {
@@ -114,6 +181,7 @@ void updateWeather(bool force) {
   }
   app.lastWeatherFetchMs = millis();
   if (weatherClientFetch(app.settings, app.weather)) {
+    lastRolloverFetchAttemptMs = 0;
     astroUpdatePrimeTargets(app);
     if (app.selectedDayIndex >= app.weather.nightCount) {
       app.selectedDayIndex = 0;
@@ -124,6 +192,58 @@ void updateWeather(bool force) {
       logStackAndHeap("After first weather & astronomy update");
     }
     needsFullRender = true;
+  }
+}
+
+void checkDayRollover() {
+  const time_t now = time(nullptr);
+  if (now < 1700000000 || now == lastRolloverCheckedSec) {
+    return;
+  }
+  lastRolloverCheckedSec = now;
+
+  if (!app.locationConfigured || !app.weather.valid) {
+    return;
+  }
+
+  const int8_t currentMday = astroLocalMday(now);
+  const int32_t currentDateKey = astroLocalDateKey(now);
+  if (currentMday < 0 || currentDateKey <= 0) {
+    return;
+  }
+
+  const bool newCalendarDay =
+      (app.weather.fetchedLocalMday != currentMday) ||
+      (app.weather.fetchedLocalDateKey != currentDateKey);
+  const bool passedSunrise =
+      (app.weather.todaySunrise > 0 && now >= app.weather.todaySunrise &&
+       !app.weather.refreshedAfterSunrise);
+  const bool firstNightExpired =
+      (app.weather.nightCount > 0 && app.weather.nights[0].valid &&
+       ((app.weather.nights[0].sunset > 0 &&
+         astroLocalDateKey(app.weather.nights[0].sunset) < currentDateKey) ||
+        (app.weather.nights[0].sunrise > 0 && now >= app.weather.nights[0].sunrise)));
+
+  if (!newCalendarDay && !passedSunrise && !firstNightExpired) {
+    return;
+  }
+
+  // Advance cached active day immediately so UI shows current date even before HTTP finishes
+  if (advanceExpiredNights(now)) {
+    astroUpdatePrimeTargets(app);
+    updateAutoNightMode(false);
+    needsFullRender = true;
+  }
+
+  // Trigger a fresh Open-Meteo fetch (rate-limited on transient failures)
+  const uint32_t nowMs = millis();
+  if (WiFi.status() == WL_CONNECTED &&
+      (lastRolloverFetchAttemptMs == 0 || nowMs - lastRolloverFetchAttemptMs >= kRolloverRetryMs)) {
+    lastRolloverFetchAttemptMs = nowMs;
+    Serial.printf("[Rollover] Refreshing weather (dayChange=%d sunrisePassed=%d stale=%d, mday %d->%d)\n",
+                  newCalendarDay ? 1 : 0, passedSunrise ? 1 : 0, firstNightExpired ? 1 : 0,
+                  static_cast<int>(app.weather.fetchedLocalMday), static_cast<int>(currentMday));
+    updateWeather(true);
   }
 }
 
@@ -158,6 +278,8 @@ void onLocationSaved() {
   syncClock();
   app.lastWeatherFetchMs = 0;
   app.lastEventFetchMs = 0;
+  lastRolloverFetchAttemptMs = 0;
+  lastRolloverCheckedSec = 0;
   updateWeather(true);
   astroUpdatePrimeTargets(app);
   updateAutoNightMode(true);
@@ -345,6 +467,7 @@ void setup() {
     app.settings.longitude = 0.0f;
     app.settings.utcOffsetHours = 0.0f;
   }
+  astroApplyUtcOffset(app.settings.utcOffsetHours);
 
   if (configManagerConnectWifi() && WiFi.status() == WL_CONNECTED) {
     onWifiConnected();
@@ -396,6 +519,7 @@ void loop() {
     }
   }
 
+  checkDayRollover();
   updateWeather(false);
   if (app.screen == AppScreen::Events) updateEvents(false);
 
