@@ -76,26 +76,80 @@
       flex-direction: column;
       align-items: center;
       text-align: center;
+      gap: 14px;
+      padding: 24px 20px;
+    }
+    .variant-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      width: 100%;
+    }
+    .variant-card {
+      background: var(--pill);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
       gap: 12px;
-      padding: 26px 20px;
+    }
+    .variant-tag {
+      display: inline-block;
+      align-self: center;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: rgba(56, 207, 255, 0.14);
+      color: var(--cyan);
+      border: 1px solid rgba(56, 207, 255, 0.35);
+    }
+    .variant-tag.ili {
+      background: rgba(255, 204, 51, 0.14);
+      color: var(--gold);
+      border-color: rgba(255, 204, 51, 0.35);
+    }
+    .variant-title {
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+    .variant-desc {
+      font-size: 0.84rem;
+      color: var(--muted);
+      margin: 0;
     }
     .install-btn {
       appearance: none;
+      width: 100%;
       border: 1px solid var(--cyan);
       background: linear-gradient(135deg, #1b3668, #14284d);
       color: var(--text);
-      font-size: 1.05rem;
+      font-size: 0.96rem;
       font-weight: 700;
-      padding: 13px 26px;
+      padding: 12px 18px;
       border-radius: 10px;
       cursor: pointer;
       transition: transform 0.12s ease, box-shadow 0.15s ease, border-color 0.15s ease;
       box-shadow: 0 6px 20px rgba(56, 207, 255, 0.18);
     }
+    .install-btn.ili {
+      border-color: var(--gold);
+      box-shadow: 0 6px 20px rgba(255, 204, 51, 0.14);
+    }
     .install-btn:hover {
       border-color: var(--gold);
       transform: translateY(-1px);
-      box-shadow: 0 8px 24px rgba(255, 204, 51, 0.22);
+      box-shadow: 0 8px 24px rgba(255, 204, 51, 0.24);
+    }
+    .install-btn.ili:hover {
+      border-color: var(--cyan);
+      box-shadow: 0 8px 24px rgba(56, 207, 255, 0.24);
     }
     .unsupported {
       display: inline-block;
@@ -181,12 +235,19 @@
       font-size: 0.82rem;
       color: var(--muted);
     }
+    footer a {
+      color: var(--cyan);
+      text-decoration: none;
+    }
+    footer a:hover {
+      text-decoration: underline;
+    }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="hero">
-      <div class="eyebrow">ESP32-2432S028R (CYD &middot; ST7789)</div>
+      <div class="eyebrow">ESP32-2432S028R (CYD &middot; ST7789 &amp; ILI9341)</div>
       <h1>Stargazing Outlook Dashboard</h1>
       <p class="subtitle">
         Flash the standalone 7-day astronomy &amp; weather firmware directly to your Cheap Yellow Display from Chrome or Edge &mdash; no PlatformIO or drivers needed.
@@ -194,17 +255,48 @@
     </div>
 
     <div class="card install-box">
-      <esp-web-install-button manifest="manifest.json">
-        <button slot="activate" class="install-btn">Install Stargazing Dashboard</button>
-        <span slot="unsupported" class="unsupported">
-          Your browser does not support Web Serial. Open this page in desktop Google Chrome or Microsoft Edge.
-        </span>
-        <span slot="not-allowed" class="unsupported">
-          Web Serial requires HTTPS (or localhost) to flash an ESP32.
-        </span>
-      </esp-web-install-button>
+      <div class="variant-grid">
+        <div class="variant-card">
+          <div>
+            <span class="variant-tag">ST7789 Driver</span>
+            <div class="variant-title" style="margin-top: 8px;">Dual-USB CYD Variant</div>
+            <p class="variant-desc">
+              For newer CYD boards with <strong>both Micro-USB and USB-C</strong> ports. If you flash this build and get a white screen, use the ILI9341 version instead.
+            </p>
+          </div>
+          <esp-web-install-button manifest="manifest.json">
+            <button slot="activate" class="install-btn">Install ST7789 Firmware</button>
+            <span slot="unsupported" class="unsupported">
+              Your browser does not support Web Serial. Open this page in desktop Google Chrome or Microsoft Edge.
+            </span>
+            <span slot="not-allowed" class="unsupported">
+              Web Serial requires HTTPS (or localhost) to flash an ESP32.
+            </span>
+          </esp-web-install-button>
+        </div>
+
+        <div class="variant-card">
+          <div>
+            <span class="variant-tag ili">ILI9341 Driver</span>
+            <div class="variant-title" style="margin-top: 8px;">Single-USB CYD Variant</div>
+            <p class="variant-desc">
+              For original CYD boards with a <strong>single Micro-USB</strong> port. Choose this build if the ST7789 firmware boots to a solid white screen.
+            </p>
+          </div>
+          <esp-web-install-button manifest="manifest-ili9341.json">
+            <button slot="activate" class="install-btn ili">Install ILI9341 Firmware</button>
+            <span slot="unsupported" class="unsupported">
+              Your browser does not support Web Serial. Open this page in desktop Google Chrome or Microsoft Edge.
+            </span>
+            <span slot="not-allowed" class="unsupported">
+              Web Serial requires HTTPS (or localhost) to flash an ESP32.
+            </span>
+          </esp-web-install-button>
+        </div>
+      </div>
+
       <p class="note">
-        Connect your CYD with a USB data cable, click Install, pick its serial port, and choose <strong>Erase device</strong> for a clean first-time install.
+        Connect your CYD with a USB data cable, click the Install button matching your board, pick its serial port, and choose <strong>Erase device</strong> for a clean first-time install.
       </p>
     </div>
 
@@ -246,7 +338,7 @@
       <div class="specs">
         <div class="spec-item">
           <strong>Display &amp; Touch</strong>
-          <span>2.8" ST7789 (BGR) + XPT2046 on dedicated SPI</span>
+          <span>2.8" ST7789 or ILI9341 + XPT2046 on dedicated SPI</span>
         </div>
         <div class="spec-item">
           <strong>7-Day Nightly Outlook</strong>
@@ -264,7 +356,7 @@
     </div>
 
     <footer>
-      Powered by ESP Web Tools &middot; Firmware image merged at flash offset <code>0x0</code>
+      Powered by ESP Web Tools &middot; Firmware images merged at flash offset <code>0x0</code> &middot; <a href="https://github.com/imsubton/Stargazing-Outlook-Dashboard" target="_blank" rel="noopener">GitHub (CC0-1.0)</a>
     </footer>
   </div>
 </body>

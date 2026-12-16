@@ -1,0 +1,16 @@
+{
+  "name": "Stargazing Outlook Dashboard (ILI9341 / Single-USB)",
+  "version": "1.0.1",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32",
+      "parts": [
+        {
+          "path": "stargazer-cyd-ili9341.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}
